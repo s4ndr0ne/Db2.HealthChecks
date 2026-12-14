@@ -13,6 +13,7 @@ All notable changes to this project are documented here.
 - Switched cache expiration to a monotonic clock.
 - Added tests for cache expiration/failure/concurrency, timeout edge cases, provider factories, and the `netstandard2.0` runtime asset.
 - Added package consumer validation, centralized package versions, NuGet vulnerability gating, and pinned CI actions.
+- Upgraded NuGet dependencies to their latest compatible versions and migrated the test projects to xUnit v3.
 
 ## 1.0.0
 

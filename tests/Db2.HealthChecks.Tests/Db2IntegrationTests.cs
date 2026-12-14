@@ -12,7 +12,7 @@ public sealed class Db2IntegrationTests : IAsyncLifetime
     private readonly bool _enabled = IsIntegrationEnabled;
     private Db2Container? _container;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _container = null;
         if (!_enabled)
@@ -30,7 +30,7 @@ public sealed class Db2IntegrationTests : IAsyncLifetime
         await _container.StartAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AddDb2Check_RealDb2_ReturnsHealthy()
     {
         EnsureContainerReady();
@@ -47,7 +47,7 @@ public sealed class Db2IntegrationTests : IAsyncLifetime
         Assert.Equal(HealthStatus.Healthy, report.Status);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AddDb2Check_RealDb2_CustomQuery_ReturnsHealthy()
     {
         EnsureContainerReady();
@@ -64,7 +64,7 @@ public sealed class Db2IntegrationTests : IAsyncLifetime
         Assert.Equal(HealthStatus.Healthy, report.Status);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_container is not null)
         {
@@ -80,6 +80,8 @@ public sealed class Db2IntegrationTests : IAsyncLifetime
 
     private void EnsureContainerReady()
     {
-        Skip.IfNot(_enabled && _container is not null, "Set RUN_DB2_INTEGRATION_TESTS=true with Docker available to run Db2 integration tests.");
+        Assert.SkipUnless(
+            _enabled && _container is not null,
+            "Set RUN_DB2_INTEGRATION_TESTS=true with Docker available to run Db2 integration tests.");
     }
 }

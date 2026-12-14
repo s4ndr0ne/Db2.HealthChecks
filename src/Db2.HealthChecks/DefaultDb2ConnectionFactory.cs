@@ -94,7 +94,7 @@ internal static class DefaultDb2ConnectionFactory
             Type? type;
             try
             {
-                type = Type.GetType(typeName, throwOnError: false);
+                type = ResolveProviderType(typeName);
             }
             catch (Exception ex)
             {
@@ -131,6 +131,33 @@ internal static class DefaultDb2ConnectionFactory
         }
 
         return null;
+    }
+
+    private static Type? ResolveProviderType(string assemblyQualifiedTypeName)
+    {
+        var type = Type.GetType(assemblyQualifiedTypeName, throwOnError: false);
+        if (type is not null)
+        {
+            return type;
+        }
+
+        var separatorIndex = assemblyQualifiedTypeName.IndexOf(',');
+        if (separatorIndex < 0)
+        {
+            return null;
+        }
+
+        var typeName = assemblyQualifiedTypeName.Substring(0, separatorIndex).Trim();
+        var assemblyName = assemblyQualifiedTypeName.Substring(separatorIndex + 1).Split(',')[0].Trim();
+        var assemblyPath = Path.Combine(AppContext.BaseDirectory, assemblyName + ".dll");
+
+        if (!File.Exists(assemblyPath))
+        {
+            return null;
+        }
+
+        var assembly = System.Reflection.Assembly.LoadFrom(assemblyPath);
+        return assembly.GetType(typeName, throwOnError: false);
     }
 
     private static DbConnection? CreateUsingPreferredConstructor(Type type, string connectionString)

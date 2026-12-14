@@ -33,7 +33,7 @@ Typical provider packages:
 | Windows | `Net.IBM.Data.Db2` |
 | Linux | `Net.IBM.Data.Db2-lnx` |
 
-> Note: the IBM provider must be installed by the consuming application. This avoids producing NuGet packages whose dependencies change depending on the OS used to pack the library.
+> Note: the IBM provider must be installed by the consuming application. This avoids producing NuGet packages whose dependencies change depending on the OS used to pack the library. Verify that the selected provider package contains an asset compatible with your application's target framework.
 
 ### Linux native dependencies
 
