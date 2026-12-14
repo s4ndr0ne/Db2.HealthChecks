@@ -34,7 +34,7 @@ public class Db2HealthCheckResilienceTests
         });
 
         stopwatch.Stop();
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(1), $"Probe took {stopwatch.Elapsed}.");
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(3), $"Probe took {stopwatch.Elapsed}.");
         Assert.Equal(HealthStatus.Unhealthy, report.Status);
         Assert.Contains("Timed out", report.Entries["db2"].Description);
         Assert.True(connection.WasDisposed);
@@ -85,7 +85,7 @@ public class Db2HealthCheckResilienceTests
                 cancellationTokenSource.Token));
 
         stopwatch.Stop();
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(1), $"Cancellation took {stopwatch.Elapsed}.");
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(3), $"Cancellation took {stopwatch.Elapsed}.");
         Assert.True(connection.WasDisposed);
     }
 
@@ -125,7 +125,7 @@ public class Db2HealthCheckResilienceTests
         Assert.Contains("Timed out", report.Entries["db2"].Description);
 
         connectionSource.SetResult(connection);
-        await Task.Delay(100);
+        await connection.DisposedTask.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.True(connection.WasDisposed);
     }

@@ -7,6 +7,8 @@ namespace Db2.HealthChecks.Tests;
 
 internal class SuccessfulDbConnection : DbConnection
 {
+    private readonly TaskCompletionSource _disposedSource =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
     private ConnectionState _state = ConnectionState.Closed;
 
     public override string? ConnectionString { get; set; }
@@ -14,6 +16,8 @@ internal class SuccessfulDbConnection : DbConnection
     public override string DataSource => "test";
     public override string ServerVersion => "1.0";
     public override ConnectionState State => _state;
+
+    public Task DisposedTask => _disposedSource.Task;
 
     public Func<CancellationToken, Task>? OpenAsyncOverride { get; set; }
     public Func<CancellationToken, Task<object?>>? ExecuteScalarAsyncOverride { get; set; }
@@ -64,6 +68,7 @@ internal class SuccessfulDbConnection : DbConnection
     protected override void Dispose(bool disposing)
     {
         WasDisposed = true;
+        _disposedSource.TrySetResult();
         base.Dispose(disposing);
 
         if (disposing && DisposeException is not null)
@@ -99,7 +104,7 @@ internal sealed class CancellationIgnoringDbConnection : SuccessfulDbConnection
 {
     public override async Task OpenAsync(CancellationToken cancellationToken)
     {
-        await Task.Delay(TimeSpan.FromSeconds(2));
+        await Task.Delay(TimeSpan.FromSeconds(5));
     }
 }
 
