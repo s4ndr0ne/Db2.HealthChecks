@@ -6,8 +6,8 @@ signatures changed in a minor or patch release.
 
 The public API surface is tracked with `Microsoft.CodeAnalysis.PublicApiAnalyzers`:
 
-- `src/Db2.HealthChecks/PublicAPI.Shipped.txt` contains the shipped `1.0.0` surface.
-- `src/Db2.HealthChecks/PublicAPI.Unshipped.txt` contains not-yet-released additions.
+- `src/Db2.HealthChecks/PublicAPI.Shipped.txt` contains the shipped public surface through `1.2.0`.
+- `src/Db2.HealthChecks/PublicAPI.Unshipped.txt` contains additions for the next release. It is empty for `1.2.0`, which ships `AsyncConnectionFactory` and `CacheDuration`.
 
 CI fails when the baseline is stale. To regenerate the baseline, run:
 

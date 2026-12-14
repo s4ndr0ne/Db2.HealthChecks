@@ -24,7 +24,8 @@ public sealed class Db2HealthCheckOptions
     public string Query { get; set; } = DefaultQuery;
 
     /// <summary>
-    /// Maximum duration for the whole health check operation.
+    /// Maximum duration for asynchronous connection, open, and query operations.
+    /// Arbitrary synchronous code in <see cref="ConnectionFactory"/> cannot be forcibly aborted.
     /// </summary>
     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(5);
 
@@ -69,6 +70,12 @@ public sealed class Db2HealthCheckOptions
     public Func<IServiceProvider, DbConnection>? ConnectionFactory { get; set; }
 
     /// <summary>
+    /// Optional asynchronous connection factory. Prefer this for asynchronous secret retrieval,
+    /// dependency injection, or tests. The supplied token honors the configured timeout.
+    /// </summary>
+    public Func<IServiceProvider, CancellationToken, Task<DbConnection>>? AsyncConnectionFactory { get; set; }
+
+    /// <summary>
     /// Optional ADO.NET provider factory. When set, ConnectionString is still required.
     /// </summary>
     public DbProviderFactory? ProviderFactory { get; set; }
@@ -82,9 +89,35 @@ public sealed class Db2HealthCheckOptions
     /// Minimum interval between real Db2 probes. When greater than <see cref="TimeSpan.Zero" />,
     /// successful and failed results are cached and reused without opening a new connection.
     /// Use this to avoid overloading Db2 when probes are frequent (for example Kubernetes
-    /// readiness probes every few seconds across many replicas). Default is <see cref="TimeSpan.Zero" /> (disabled).
+    /// readiness probes every few seconds). The cache is local to the process and to the
+    /// registration; it is not shared between application replicas. Default is
+    /// <see cref="TimeSpan.Zero" /> (disabled).
     /// </summary>
     public TimeSpan CacheDuration { get; set; } = TimeSpan.Zero;
+
+    internal static TimeSpan MaxSupportedTimeout { get; } = TimeSpan.FromMilliseconds(uint.MaxValue - 2);
+
+    internal Db2HealthCheckOptions CreateSnapshot()
+    {
+        return new Db2HealthCheckOptions
+        {
+            ConnectionString = ConnectionString,
+            Query = Query,
+            Timeout = Timeout,
+            CommandTimeoutSeconds = CommandTimeoutSeconds,
+            FailureStatus = FailureStatus,
+            Tags = Tags?.ToArray() ?? Array.Empty<string>(),
+            HealthyDescription = HealthyDescription,
+            UnhealthyDescription = UnhealthyDescription,
+            IncludeExceptionDetails = IncludeExceptionDetails,
+            DisposeConnection = DisposeConnection,
+            ConnectionFactory = ConnectionFactory,
+            AsyncConnectionFactory = AsyncConnectionFactory,
+            ProviderFactory = ProviderFactory,
+            ProviderInvariantName = ProviderInvariantName,
+            CacheDuration = CacheDuration
+        };
+    }
 
     internal void Validate()
     {
@@ -98,6 +131,14 @@ public sealed class Db2HealthCheckOptions
             throw new ArgumentOutOfRangeException(nameof(Timeout), Timeout, "Timeout must be positive or System.Threading.Timeout.InfiniteTimeSpan.");
         }
 
+        if (Timeout != System.Threading.Timeout.InfiniteTimeSpan && Timeout > MaxSupportedTimeout)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(Timeout),
+                Timeout,
+                $"Timeout must not exceed {MaxSupportedTimeout} or be System.Threading.Timeout.InfiniteTimeSpan.");
+        }
+
         if (CommandTimeoutSeconds is <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(CommandTimeoutSeconds), CommandTimeoutSeconds, "Command timeout must be positive when provided.");
@@ -108,9 +149,16 @@ public sealed class Db2HealthCheckOptions
             throw new ArgumentOutOfRangeException(nameof(CacheDuration), CacheDuration, "Cache duration must be zero (disabled) or positive.");
         }
 
-        if (ConnectionFactory is null && string.IsNullOrWhiteSpace(ConnectionString))
+        if (ConnectionFactory is not null && AsyncConnectionFactory is not null)
         {
-            throw new InvalidOperationException("ConnectionString must be provided unless ConnectionFactory is configured.");
+            throw new InvalidOperationException(
+                "Configure only one of ConnectionFactory and AsyncConnectionFactory.");
+        }
+
+        if (ConnectionFactory is null && AsyncConnectionFactory is null && string.IsNullOrWhiteSpace(ConnectionString))
+        {
+            throw new InvalidOperationException(
+                "ConnectionString must be provided unless ConnectionFactory or AsyncConnectionFactory is configured.");
         }
     }
 }

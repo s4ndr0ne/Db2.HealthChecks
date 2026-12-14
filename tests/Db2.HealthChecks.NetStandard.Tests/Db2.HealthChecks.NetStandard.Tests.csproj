@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Db2.HealthChecks\Db2.HealthChecks.csproj"
+                      AdditionalProperties="TargetFramework=netstandard2.0"
+                      SetTargetFramework="TargetFramework=netstandard2.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Db2.HealthChecks.Tests\Db2HealthChecksExtensionsTests.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="..\Db2.HealthChecks.Tests\Db2HealthCheckResilienceTests.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="..\Db2.HealthChecks.Tests\Db2HealthCheckCacheTests.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="..\Db2.HealthChecks.Tests\Db2HealthCheckConfigurationTests.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="..\Db2.HealthChecks.Tests\TestDoubles.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="..\Db2.HealthChecks.Tests\TestUtilities.cs" Link="Shared\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Moq" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" />
+    <PackageReference Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>

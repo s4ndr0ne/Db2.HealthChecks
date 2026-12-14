@@ -10,7 +10,9 @@ Run before opening a pull request:
 dotnet restore
 dotnet build
 dotnet test
-dotnet pack src/Db2.HealthChecks/Db2.HealthChecks.csproj -c Release
+dotnet format --verify-no-changes --no-restore
+dotnet pack src/Db2.HealthChecks/Db2.HealthChecks.csproj -c Release -o artifacts
+pwsh ./eng/Validate-Package.ps1 -RepositoryRoot $PWD -ArtifactsDirectory "$PWD/artifacts"
 ```
 
 ## Guidelines

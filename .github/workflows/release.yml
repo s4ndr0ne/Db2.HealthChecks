@@ -18,12 +18,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: |
             8.0.x
@@ -31,6 +31,9 @@ jobs:
 
       - name: Restore dependencies
         run: dotnet restore
+
+      - name: Verify formatting
+        run: dotnet format Db2.HealthChecks.sln --verify-no-changes --no-restore
 
       - name: Build
         run: dotnet build --configuration Release --no-restore -p:ContinuousIntegrationBuild=true
@@ -60,17 +63,35 @@ jobs:
         env:
           RUN_DB2_INTEGRATION_TESTS: true
 
+      - name: Test netstandard2.0 assets on .NET 8
+        run: dotnet test tests/Db2.HealthChecks.NetStandard.Tests/Db2.HealthChecks.NetStandard.Tests.csproj --framework net8.0 --configuration Release --no-build --verbosity normal
+
+      - name: Test netstandard2.0 assets on .NET 10
+        run: dotnet test tests/Db2.HealthChecks.NetStandard.Tests/Db2.HealthChecks.NetStandard.Tests.csproj --framework net10.0 --configuration Release --no-build --verbosity normal
+
       - name: Pack
         run: dotnet pack ${{ env.PROJECT_PATH }} --configuration Release --no-build -o ./artifacts -p:ContinuousIntegrationBuild=true
 
+      - name: Verify package metadata and consumer restore
+        shell: pwsh
+        run: ./eng/Validate-Package.ps1 -RepositoryRoot $env:GITHUB_WORKSPACE -ArtifactsDirectory "$env:GITHUB_WORKSPACE/artifacts"
+
       - name: Check vulnerable packages
-        run: dotnet list package --vulnerable --include-transitive
+        shell: bash
+        run: |
+          set -euo pipefail
+          output=$(dotnet list Db2.HealthChecks.sln package --vulnerable --include-transitive 2>&1)
+          printf '%s\n' "$output"
+          if printf '%s\n' "$output" | grep -q "has the following vulnerable packages"; then
+            echo "::error::Vulnerable NuGet packages detected."
+            exit 1
+          fi
 
       - name: Verify public API baseline
         run: dotnet build ${{ env.PROJECT_PATH }} --configuration Release --no-restore --no-incremental
 
       - name: Create Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           files: |
             ./artifacts/*.nupkg

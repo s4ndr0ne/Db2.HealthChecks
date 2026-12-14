@@ -15,9 +15,9 @@ The package is designed to be portable and enterprise-friendly: it does not hard
 - ASP.NET Core / Worker Service health check integration.
 - Default lightweight Db2 query: `SELECT 1 FROM SYSIBM.SYSDUMMY1`.
 - Custom probe query support.
-- Configurable timeout and command timeout.
-- Configurable failure status and tags.
-- Connection-string, `DbProviderFactory`, or DI-friendly `DbConnection` factory setup.
+- Configurable timeout and command timeout, with a hard timeout guard for asynchronous probes.
+- Optional per-process result caching with single-flight execution.
+- Connection-string, `DbProviderFactory`, synchronous factory, or asynchronous factory setup.
 - Logging through `Microsoft.Extensions.Logging` when logging is registered.
 - Multi-target package: `netstandard2.0`, `net8.0`, and `net10.0`.
 - SourceLink and deterministic build metadata for NuGet consumers.
@@ -94,6 +94,24 @@ builder.Services.AddHealthChecks()
     });
 ```
 
+### Asynchronous connection factory
+
+Use `AsyncConnectionFactory` when retrieving credentials or creating the connection requires asynchronous I/O. The factory receives the health check's cancellation token.
+
+```csharp
+builder.Services.AddHealthChecks()
+    .AddDb2Check("db2", options =>
+    {
+        options.AsyncConnectionFactory = async (serviceProvider, cancellationToken) =>
+        {
+            var connectionString = await GetConnectionStringAsync(cancellationToken);
+            return new IBM.Data.Db2.DB2Connection(connectionString);
+        };
+    });
+```
+
+Configure either `ConnectionFactory` or `AsyncConnectionFactory`, not both.
+
 ### Provider factory
 
 ```csharp
@@ -104,6 +122,20 @@ builder.Services.AddHealthChecks()
         options.ConnectionString = builder.Configuration.GetConnectionString("Db2")!;
     });
 ```
+
+## Probe caching
+
+For frequently polled endpoints, `CacheDuration` can reduce load on Db2:
+
+```csharp
+options.CacheDuration = TimeSpan.FromSeconds(5);
+```
+
+Both healthy and failed results are cached. The cache is local to the current process and registration; it is not shared between application replicas. Concurrent probes for the same registration are coalesced so only one probe executes at a time.
+
+## Timeout behavior
+
+`Timeout` applies a cooperative cancellation deadline and a hard timeout guard to asynchronous connection creation, opening, and query execution. A synchronous `ConnectionFactory` is arbitrary user code and cannot be forcibly aborted; move blocking or remote work to `AsyncConnectionFactory` when it must observe the deadline. Connections are disposed after each probe by default, including timed-out probes.
 
 ## Kubernetes / production endpoints
 
@@ -131,7 +163,7 @@ options.IncludeExceptionDetails = false;
 
 - `netstandard2.0` target: supports factory/reflection-based connection creation. `DbProviderFactories.GetFactory` is only used on targets where it is available.
 - `net8.0` and `net10.0` targets: support `DbProviderFactories.GetFactory` with `ProviderInvariantName` as well as explicit factories.
-- A `DbConnection` returned by `ConnectionFactory` is disposed after every check by default. Set `DisposeConnection = false` only when returning an externally owned connection.
+- A `DbConnection` returned by `ConnectionFactory` or `AsyncConnectionFactory` is disposed after every check by default. Set `DisposeConnection = false` only when returning an externally owned connection.
 - `IncludeExceptionDetails` defaults to `false`; enable it only on protected diagnostics endpoints.
 
 The library deliberately does not bundle an IBM Db2 driver. Install the provider selected by the
@@ -146,11 +178,11 @@ licensing under application control.
 dotnet restore
 dotnet build
 dotnet test
-dotnet pack src/Db2.HealthChecks/Db2.HealthChecks.csproj -c Release
+dotnet pack src/Db2.HealthChecks/Db2.HealthChecks.csproj -c Release -o artifacts
+pwsh ./eng/Validate-Package.ps1 -RepositoryRoot $PWD -ArtifactsDirectory "$PWD/artifacts"
 ```
 
-The test project runs on .NET 8 and .NET 10; solution builds also compile the library's
-`netstandard2.0` target. The console sample is under `samples/Db2.HealthChecks.Console`.
+The main test project runs on .NET 8 and .NET 10. A second test project executes the shared unit tests against the `netstandard2.0` library asset, so the conditional `netstandard2.0` implementation is exercised at runtime as well as compiled. The console sample is under `samples/Db2.HealthChecks.Console`.
 
 ## Security
 

@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.Common;
+using System.Diagnostics;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 
@@ -14,7 +15,11 @@ internal sealed class Db2ProbeCache
 {
     public readonly SemaphoreSlim Gate = new(1, 1);
     public HealthCheckResult? Result;
-    public DateTimeOffset At;
+    public long Timestamp;
+}
+
+internal sealed class Db2ProbeTimeoutException : Exception
+{
 }
 
 internal sealed class Db2HealthCheck : IHealthCheck
@@ -48,15 +53,15 @@ internal sealed class Db2HealthCheck : IHealthCheck
         await _cache.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (_cache.Result is not null && DateTimeOffset.UtcNow - _cache.At < _options.CacheDuration)
+            if (TryGetCachedResult(out var cachedResult))
             {
                 _logger?.LogDebug("Db2 health check '{Name}' returning cached result.", context.Registration.Name);
-                return _cache.Result.Value;
+                return cachedResult;
             }
 
             var result = await ProbeAsync(context, cancellationToken).ConfigureAwait(false);
             _cache.Result = result;
-            _cache.At = DateTimeOffset.UtcNow;
+            _cache.Timestamp = Stopwatch.GetTimestamp();
             return result;
         }
         finally
@@ -65,17 +70,49 @@ internal sealed class Db2HealthCheck : IHealthCheck
         }
     }
 
+    private bool TryGetCachedResult(out HealthCheckResult result)
+    {
+        if (_cache.Result is { } cachedResult && GetElapsedSince(_cache.Timestamp) < _options.CacheDuration)
+        {
+            result = cachedResult;
+            return true;
+        }
+
+        result = default;
+        return false;
+    }
+
+    private static TimeSpan GetElapsedSince(long timestamp)
+    {
+        var elapsed = Stopwatch.GetTimestamp() - timestamp;
+        return TimeSpan.FromSeconds((double)elapsed / Stopwatch.Frequency);
+    }
+
     private async Task<HealthCheckResult> ProbeAsync(HealthCheckContext context, CancellationToken cancellationToken)
     {
         using var timeoutTokenSource = CreateTimeoutTokenSource(cancellationToken);
         var effectiveCancellationToken = timeoutTokenSource?.Token ?? cancellationToken;
+        using var hardTimeoutCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (_options.Timeout != System.Threading.Timeout.InfiniteTimeSpan)
+        {
+            hardTimeoutCancellation.CancelAfter(_options.Timeout);
+        }
+
+        var hardTimeoutTask = hardTimeoutCancellation.Token.CanBeCanceled
+            ? Task.Delay(System.Threading.Timeout.InfiniteTimeSpan, hardTimeoutCancellation.Token)
+            : null;
 
         DbConnection? connection = null;
 
         try
         {
-            connection = CreateConnection();
-            await CheckConnectionAsync(connection, effectiveCancellationToken).ConfigureAwait(false);
+            connection = await WithHardTimeoutAsync(
+                CreateConnectionAsync(effectiveCancellationToken),
+                hardTimeoutTask).ConfigureAwait(false);
+
+            await WithHardTimeoutAsync(
+                CheckConnectionAsync(connection, effectiveCancellationToken),
+                hardTimeoutTask).ConfigureAwait(false);
 
             _logger?.LogDebug("Db2 health check '{Name}' completed successfully.", context.Registration.Name);
             return HealthCheckResult.Healthy(_options.HealthyDescription);
@@ -84,10 +121,20 @@ internal sealed class Db2HealthCheck : IHealthCheck
         {
             throw;
         }
-        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && _options.Timeout != System.Threading.Timeout.InfiniteTimeSpan)
+        catch (Db2ProbeTimeoutException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
+        catch (Db2ProbeTimeoutException ex)
         {
             _logger?.LogWarning(ex, "Db2 health check '{Name}' timed out after {Timeout}.", context.Registration.Name, _options.Timeout);
-            return CreateFailureResult($"{_options.UnhealthyDescription} Timed out after {_options.Timeout}.", ex);
+            return CreateTimeoutResult(ex);
+        }
+        catch (OperationCanceledException ex) when (
+            timeoutTokenSource?.IsCancellationRequested == true && !cancellationToken.IsCancellationRequested)
+        {
+            _logger?.LogWarning(ex, "Db2 health check '{Name}' timed out after {Timeout}.", context.Registration.Name, _options.Timeout);
+            return CreateTimeoutResult(ex);
         }
         catch (Exception ex)
         {
@@ -96,21 +143,55 @@ internal sealed class Db2HealthCheck : IHealthCheck
         }
         finally
         {
+            hardTimeoutCancellation?.Cancel();
+
             if (_options.DisposeConnection && connection is not null)
             {
-                await DisposeConnectionAsync(connection).ConfigureAwait(false);
+                try
+                {
+                    await DisposeConnectionAsync(connection).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogWarning(ex, "Db2 health check '{Name}' failed to dispose the connection.", context.Registration.Name);
+                }
             }
         }
     }
 
-    private DbConnection CreateConnection()
+    private async Task<DbConnection> CreateConnectionAsync(CancellationToken cancellationToken)
     {
-        var connection = _options.ConnectionFactory?.Invoke(_serviceProvider)
-            ?? DefaultDb2ConnectionFactory.CreateConnection(_options);
+        DbConnection? connection;
+
+        if (_options.AsyncConnectionFactory is not null)
+        {
+            connection = await _options.AsyncConnectionFactory(_serviceProvider, cancellationToken).ConfigureAwait(false);
+        }
+        else if (_options.ConnectionFactory is not null)
+        {
+            connection = _options.ConnectionFactory(_serviceProvider);
+        }
+        else
+        {
+            connection = DefaultDb2ConnectionFactory.CreateConnection(_options);
+        }
 
         if (connection is null)
         {
             throw new InvalidOperationException("The Db2 connection factory returned null.");
+        }
+
+        // A factory that completes after its caller has gone away must not leak a connection.
+        if (cancellationToken.IsCancellationRequested && _options.DisposeConnection)
+        {
+            try
+            {
+                await DisposeConnectionAsync(connection).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Db2 health check failed to dispose a late connection.");
+            }
         }
 
         return connection;
@@ -136,6 +217,57 @@ internal sealed class Db2HealthCheck : IHealthCheck
         }
 
         await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<T> WithHardTimeoutAsync<T>(Task<T> operation, Task? hardTimeoutTask)
+    {
+        if (hardTimeoutTask is null)
+        {
+            return await operation.ConfigureAwait(false);
+        }
+
+        var completedTask = await Task.WhenAny(operation, hardTimeoutTask).ConfigureAwait(false);
+        if (!ReferenceEquals(completedTask, operation))
+        {
+            ObserveLateCompletion(operation);
+            throw new Db2ProbeTimeoutException();
+        }
+
+        return await operation.ConfigureAwait(false);
+    }
+
+    private static async Task WithHardTimeoutAsync(Task operation, Task? hardTimeoutTask)
+    {
+        if (hardTimeoutTask is null)
+        {
+            await operation.ConfigureAwait(false);
+            return;
+        }
+
+        var completedTask = await Task.WhenAny(operation, hardTimeoutTask).ConfigureAwait(false);
+        if (!ReferenceEquals(completedTask, operation))
+        {
+            ObserveLateCompletion(operation);
+            throw new Db2ProbeTimeoutException();
+        }
+
+        await operation.ConfigureAwait(false);
+    }
+
+    private static void ObserveLateCompletion(Task task)
+    {
+        _ = task.ContinueWith(
+            static completedTask => _ = completedTask.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private HealthCheckResult CreateTimeoutResult(Exception exception)
+    {
+        return CreateFailureResult(
+            $"{_options.UnhealthyDescription} Timed out after {_options.Timeout}.",
+            exception);
     }
 
     private HealthCheckResult CreateFailureResult(string description, Exception exception)

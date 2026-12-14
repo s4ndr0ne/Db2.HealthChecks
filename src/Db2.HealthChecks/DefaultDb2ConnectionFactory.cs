@@ -13,27 +13,40 @@ internal static class DefaultDb2ConnectionFactory
 
     public static DbConnection CreateConnection(Db2HealthCheckOptions options)
     {
+        var failures = new List<Exception>();
+
         if (options.ProviderFactory is not null)
         {
             return CreateFromProviderFactory(options.ProviderFactory, options.ConnectionString!);
         }
 
-        var providerConnection = TryCreateFromRegisteredProvider(options.ProviderInvariantName, options.ConnectionString!);
+        var providerConnection = TryCreateFromRegisteredProvider(
+            options.ProviderInvariantName,
+            options.ConnectionString!,
+            failures);
         if (providerConnection is not null)
         {
             return providerConnection;
         }
 
-        var reflectionConnection = TryCreateFromKnownDb2Types(options.ConnectionString!);
+        var reflectionConnection = TryCreateFromKnownDb2Types(options.ConnectionString!, failures);
         if (reflectionConnection is not null)
         {
             return reflectionConnection;
         }
 
+        var innerException = failures.Count switch
+        {
+            0 => null,
+            1 => failures[0],
+            _ => new AggregateException(failures)
+        };
+
         throw new InvalidOperationException(
             "Unable to create an IBM Db2 connection. Install and load the IBM Db2 ADO.NET provider " +
             "(for example Net.IBM.Data.Db2 on Windows or Net.IBM.Data.Db2-lnx on Linux), " +
-            "or configure Db2HealthCheckOptions.ConnectionFactory / ProviderFactory.");
+            "or configure Db2HealthCheckOptions.ConnectionFactory / ProviderFactory.",
+            innerException);
     }
 
     private static DbConnection CreateFromProviderFactory(DbProviderFactory providerFactory, string connectionString)
@@ -45,11 +58,15 @@ internal static class DefaultDb2ConnectionFactory
         return connection;
     }
 
-    private static DbConnection? TryCreateFromRegisteredProvider(string providerInvariantName, string connectionString)
+    private static DbConnection? TryCreateFromRegisteredProvider(
+        string providerInvariantName,
+        string connectionString,
+        List<Exception> failures)
     {
 #if NETSTANDARD2_0
         _ = providerInvariantName;
         _ = connectionString;
+        _ = failures;
         return null;
 #else
         if (string.IsNullOrWhiteSpace(providerInvariantName))
@@ -62,30 +79,70 @@ internal static class DefaultDb2ConnectionFactory
             var factory = DbProviderFactories.GetFactory(providerInvariantName);
             return CreateFromProviderFactory(factory, connectionString);
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        catch (Exception ex)
         {
+            failures.Add(ex);
             return null;
         }
 #endif
     }
 
-    private static DbConnection? TryCreateFromKnownDb2Types(string connectionString)
+    private static DbConnection? TryCreateFromKnownDb2Types(string connectionString, List<Exception> failures)
     {
         foreach (var typeName in Db2ConnectionTypeNames)
         {
-            var type = Type.GetType(typeName, throwOnError: false);
+            Type? type;
+            try
+            {
+                type = Type.GetType(typeName, throwOnError: false);
+            }
+            catch (Exception ex)
+            {
+                failures.Add(new InvalidOperationException($"Failed to load Db2 provider type '{typeName}'.", ex));
+                continue;
+            }
+
             if (type is null)
             {
                 continue;
             }
 
-            var connection = Activator.CreateInstance(type, connectionString) as DbConnection;
-            if (connection is not null)
+            DbConnection? connection = null;
+            try
             {
+                connection = CreateUsingPreferredConstructor(type, connectionString);
+                if (connection is null)
+                {
+                    failures.Add(new InvalidOperationException(
+                        $"The Db2 provider type '{typeName}' did not create a DbConnection."));
+                    continue;
+                }
+
+                connection.ConnectionString = connectionString;
                 return connection;
+            }
+            catch (Exception ex)
+            {
+                connection?.Dispose();
+                failures.Add(new InvalidOperationException(
+                    $"Failed to create a Db2 connection using provider type '{typeName}'.",
+                    ex));
             }
         }
 
         return null;
+    }
+
+    private static DbConnection? CreateUsingPreferredConstructor(Type type, string connectionString)
+    {
+        try
+        {
+            return Activator.CreateInstance(type) as DbConnection;
+        }
+        catch (MissingMethodException)
+        {
+            // Older providers may only expose the connection-string constructor.
+            return Activator.CreateInstance(type, connectionString) as DbConnection;
+        }
     }
 }

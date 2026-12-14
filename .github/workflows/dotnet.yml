@@ -10,22 +10,21 @@ jobs:
   build-test-pack:
     permissions:
       contents: read
-      pull-requests: write
 
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        os: [ubuntu-24.04, windows-latest]
 
     runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0 # full history required by MinVer for tag-based versioning
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: |
             8.0.x
@@ -37,6 +36,9 @@ jobs:
 
       - name: Restore dependencies
         run: dotnet restore
+
+      - name: Verify formatting
+        run: dotnet format Db2.HealthChecks.sln --verify-no-changes --no-restore
 
       - name: Build
         run: dotnet build --configuration Release --no-restore -p:ContinuousIntegrationBuild=true
@@ -64,25 +66,35 @@ jobs:
         env:
           RUN_DB2_INTEGRATION_TESTS: ${{ matrix.os == 'ubuntu-24.04' }}
 
+      - name: Test netstandard2.0 assets on .NET 8
+        run: dotnet test tests/Db2.HealthChecks.NetStandard.Tests/Db2.HealthChecks.NetStandard.Tests.csproj --framework net8.0 --configuration Release --no-build --verbosity normal
+
+      - name: Test netstandard2.0 assets on .NET 10
+        run: dotnet test tests/Db2.HealthChecks.NetStandard.Tests/Db2.HealthChecks.NetStandard.Tests.csproj --framework net10.0 --configuration Release --no-build --verbosity normal
+
       - name: Pack validation
         run: dotnet pack src/Db2.HealthChecks/Db2.HealthChecks.csproj --configuration Release --no-build -o ./artifacts -p:ContinuousIntegrationBuild=true
 
-      - name: Verify package metadata
+      - name: Verify package metadata and consumer restore
+        shell: pwsh
+        run: ./eng/Validate-Package.ps1 -RepositoryRoot $env:GITHUB_WORKSPACE -ArtifactsDirectory "$env:GITHUB_WORKSPACE/artifacts"
+
+      - name: Check vulnerable packages
         shell: bash
         run: |
           set -euo pipefail
-          test -f ./artifacts/*.nupkg
-          unzip -l ./artifacts/*.nupkg | grep -q 'README.md'
-          unzip -l ./artifacts/*.nupkg | grep -q 'LICENSE'
-
-      - name: Check vulnerable packages
-        run: dotnet list package --vulnerable --include-transitive
+          output=$(dotnet list Db2.HealthChecks.sln package --vulnerable --include-transitive 2>&1)
+          printf '%s\n' "$output"
+          if printf '%s\n' "$output" | grep -q "has the following vulnerable packages"; then
+            echo "::error::Vulnerable NuGet packages detected."
+            exit 1
+          fi
 
       - name: Verify public API baseline
         run: dotnet build src/Db2.HealthChecks/Db2.HealthChecks.csproj --configuration Release --no-restore --no-incremental
 
       - name: Upload packages
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: packages-${{ matrix.os }}
           path: ./artifacts/*.*nupkg

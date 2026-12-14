@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here.
 
+## 1.2.0
+
+- Fixed timeout classification so provider-originated cancellations are not reported as timeouts.
+- Added a hard timeout guard for asynchronous probe operations, including late async factory completions.
+- Avoided replacing successful probe results when connection disposal fails.
+- Hardened default Db2 provider discovery and connection creation.
+- Added `AsyncConnectionFactory` for asynchronous, cancellable connection creation.
+- Snapshotted options and tags at registration time.
+- Switched cache expiration to a monotonic clock.
+- Added tests for cache expiration/failure/concurrency, timeout edge cases, provider factories, and the `netstandard2.0` runtime asset.
+- Added package consumer validation, centralized package versions, NuGet vulnerability gating, and pinned CI actions.
+
 ## 1.0.0
 
 - Removed OS-conditional IBM provider references from the library package.

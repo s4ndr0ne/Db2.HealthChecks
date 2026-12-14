@@ -1,6 +1,10 @@
 #nullable enable
 const Db2.HealthChecks.Db2HealthCheckOptions.DefaultQuery = "SELECT 1 FROM SYSIBM.SYSDUMMY1" -> string!
 Db2.HealthChecks.Db2HealthCheckOptions
+Db2.HealthChecks.Db2HealthCheckOptions.AsyncConnectionFactory.get -> System.Func<System.IServiceProvider!, System.Threading.CancellationToken, System.Threading.Tasks.Task<System.Data.Common.DbConnection!>!>?
+Db2.HealthChecks.Db2HealthCheckOptions.AsyncConnectionFactory.set -> void
+Db2.HealthChecks.Db2HealthCheckOptions.CacheDuration.get -> System.TimeSpan
+Db2.HealthChecks.Db2HealthCheckOptions.CacheDuration.set -> void
 Db2.HealthChecks.Db2HealthCheckOptions.CommandTimeoutSeconds.get -> int?
 Db2.HealthChecks.Db2HealthCheckOptions.CommandTimeoutSeconds.set -> void
 Db2.HealthChecks.Db2HealthCheckOptions.ConnectionFactory.get -> System.Func<System.IServiceProvider!, System.Data.Common.DbConnection!>?

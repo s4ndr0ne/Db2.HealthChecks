@@ -85,17 +85,19 @@ public static class HealthChecksExtensions
 
         options.Validate();
 
+        var registrationOptions = options.CreateSnapshot();
+
         // Shared across probes: the infrastructure creates a new Db2HealthCheck per execution.
         var cache = new Db2ProbeCache();
 
         return builder.Add(new HealthCheckRegistration(
             name,
             serviceProvider => new Db2HealthCheck(
-                options,
+                registrationOptions,
                 serviceProvider,
                 cache,
                 serviceProvider.GetService<ILogger<Db2HealthCheck>>()),
-            options.FailureStatus,
-            options.Tags));
+            registrationOptions.FailureStatus,
+            registrationOptions.Tags));
     }
 }
