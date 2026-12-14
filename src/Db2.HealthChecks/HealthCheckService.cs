@@ -102,12 +102,12 @@ internal sealed class Db2HealthCheck : IHealthCheck
             ? Task.Delay(System.Threading.Timeout.InfiniteTimeSpan, hardTimeoutCancellation.Token)
             : null;
 
-        DbConnection? connection = null;
+        var connectionSlot = new ConnectionSlot();
 
         try
         {
-            connection = await WithHardTimeoutAsync(
-                CreateConnectionAsync(effectiveCancellationToken),
+            var connection = await WithHardTimeoutAsync(
+                CreateConnectionAsync(effectiveCancellationToken, connectionSlot),
                 hardTimeoutTask).ConfigureAwait(false);
 
             await WithHardTimeoutAsync(
@@ -144,12 +144,14 @@ internal sealed class Db2HealthCheck : IHealthCheck
         finally
         {
             hardTimeoutCancellation?.Cancel();
+            timeoutTokenSource?.Cancel();
 
-            if (_options.DisposeConnection && connection is not null)
+            var abandonedConnection = connectionSlot.Abandon();
+            if (_options.DisposeConnection && abandonedConnection is not null)
             {
                 try
                 {
-                    await DisposeConnectionAsync(connection).ConfigureAwait(false);
+                    await DisposeConnectionAsync(abandonedConnection).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -159,7 +161,9 @@ internal sealed class Db2HealthCheck : IHealthCheck
         }
     }
 
-    private async Task<DbConnection> CreateConnectionAsync(CancellationToken cancellationToken)
+    private async Task<DbConnection> CreateConnectionAsync(
+        CancellationToken cancellationToken,
+        ConnectionSlot connectionSlot)
     {
         DbConnection? connection;
 
@@ -181,8 +185,9 @@ internal sealed class Db2HealthCheck : IHealthCheck
             throw new InvalidOperationException("The Db2 connection factory returned null.");
         }
 
-        // A factory that completes after its caller has gone away must not leak a connection.
-        if (cancellationToken.IsCancellationRequested && _options.DisposeConnection)
+        // The probe may have timed out while an asynchronous factory was still running.
+        // If so, this connection has no owner and must be disposed here.
+        if (connectionSlot.TrySet(connection) && _options.DisposeConnection)
         {
             try
             {
@@ -298,5 +303,37 @@ internal sealed class Db2HealthCheck : IHealthCheck
         var timeoutTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutTokenSource.CancelAfter(_options.Timeout);
         return timeoutTokenSource;
+    }
+
+    private sealed class ConnectionSlot
+    {
+        private readonly object _sync = new();
+        private DbConnection? _connection;
+        private bool _abandoned;
+
+        public bool TrySet(DbConnection connection)
+        {
+            lock (_sync)
+            {
+                if (!_abandoned)
+                {
+                    _connection = connection;
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        public DbConnection? Abandon()
+        {
+            lock (_sync)
+            {
+                _abandoned = true;
+                var connection = _connection;
+                _connection = null;
+                return connection;
+            }
+        }
     }
 }

@@ -6,6 +6,7 @@ All notable changes to this project are documented here.
 
 - Fixed timeout classification so provider-originated cancellations are not reported as timeouts.
 - Added a hard timeout guard for asynchronous probe operations, including late async factory completions.
+- Fixed a timeout race that could leak connections when an asynchronous factory completed after the probe had already returned.
 - Avoided replacing successful probe results when connection disposal fails.
 - Hardened default Db2 provider discovery and connection creation.
 - Added `AsyncConnectionFactory` for asynchronous, cancellable connection creation.
